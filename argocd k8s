@@ -1,0 +1,404 @@
+192.168.1.16/argo-cd.txt
+
+2. Install Argo CD
+Official manifests:
+kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+Official website:
+Argo CD Official Website
+GitHub:
+Argo CD GitHub Repository
+________________________________________
+3. Verify Pods
+kubectl get pods -n argocd
+Expected pods:
+argocd-application-controller
+argocd-applicationset-controller
+argocd-dex-server
+argocd-notifications-controller
+argocd-redis
+argocd-repo-server
+argocd-server
+Wait until all are:
+Running
+________________________________________
+4. Expose Argo CD UI Using NodePort
+Edit service:
+kubectl edit svc argocd-server -n argocd
+Change:
+type: ClusterIP
+to:
+type: NodePort
+OR apply directly:
+apiVersion: v1
+kind: Service
+metadata:
+  name: argocd-server-nodeport
+  namespace: argocd
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: argocd-server
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      nodePort: 30080
+
+    - name: https
+      port: 443
+      targetPort: 8080
+      nodePort: 30443
+Apply:
+kubectl apply -f argocd-nodeport.yaml
+________________________________________
+5. Access Argo CD UI
+Open browser:
+https://<NODE-IP>:30443
+Example:
+https://192.168.1.10:30443
+Ignore browser warning (self-signed certificate).
+________________________________________
+6. Get Initial Admin Password
+Username:
+admin
+Get password:
+kubectl -n argocd get secret argocd-initial-admin-secret \
+-o jsonpath="{.data.password}" | base64 -d
+Example output:
+Qwerty12345
+________________________________________
+7. Login to Argo CD CLI (Optional)
+Install CLI:
+Argo CD CLI Installation Guide
+Login:
+argocd login <NODE-IP>:30443 --insecure
+Example:
+argocd login 192.168.1.10:30443 --insecure
+________________________________________
+8. Change Admin Password
+UI:
+Settings → Accounts → admin
+OR CLI:
+argocd account update-password
+________________________________________
+9. Add Git Repository from UI
+Open:
+Settings → Repositories → Connect Repo
+You can add:
+•	Public GitHub repo 
+•	Private GitHub repo 
+•	GitLab repo 
+•	Bitbucket repo 
+________________________________________
+10. Add Public Git Repository
+Example:
+Connection Method: HTTPS
+Type: git
+Project: default
+
+Repository URL:
+https://github.com/username/project.git
+Click:
+Connect
+
+
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+16. Create Project Structure
+Create folders:
+k8s-nginx-ha-argocd/
+│
+├── app/
+│   ├── namespace.yaml
+│   ├── configmap.yaml
+│   ├── deployment.yaml
+│   ├── service.yaml
+│   └── ingress.yaml
+│
+├── argocd/
+│   └── application.yaml
+│
+└── README.md
+________________________________________
+17. Create Kubernetes YAML Files
+________________________________________
+namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: web-app
+Purpose:
+Creates isolated namespace.
+________________________________________
+configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-html
+  namespace: web-app
+
+data:
+  index.html: |
+    <h1>ArgoCD Deployed App</h1>
+    <p>GitOps in action</p>
+Purpose:
+Stores HTML page.
+________________________________________
+deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: nginx
+  namespace: web-app
+
+spec:
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app: nginx
+
+  template:
+    metadata:
+      labels:
+        app: nginx
+
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:latest
+
+          ports:
+            - containerPort: 80
+
+          volumeMounts:
+            - name: html
+              mountPath: /usr/share/nginx/html
+
+      volumes:
+        - name: html
+          configMap:
+            name: nginx-html
+Purpose:
+Creates 2 NGINX pods.
+________________________________________
+service.yaml
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: nginx-service
+  namespace: web-app
+
+spec:
+  type: ClusterIP
+
+  selector:
+    app: nginx
+
+  ports:
+    - port: 80
+      targetPort: 80
+Purpose:
+Creates stable networking for pods.
+________________________________________
+ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+
+metadata:
+  name: nginx-ingress
+  namespace: web-app
+  annotations:
+    kubernetes.io/ingress.class: nginx
+
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: nginx-service
+                port:
+                  number: 80
+Purpose:
+Allows browser access.
+________________________________________
+18. Create Argo CD Application
+File:
+argocd/application.yaml
+Content:
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+
+metadata:
+  name: nginx-app
+  namespace: argocd
+
+spec:
+  project: default
+
+  source:
+    repoURL: https://github.com/YOUR-USERNAME/k8s-nginx-ha-argocd
+    targetRevision: HEAD
+    path: app
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: web-app
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+________________________________________
+IMPORTANT UNDERSTANDING
+This file tells Argo CD:
+Watch this Git repo
+        ↓
+Monitor app folder
+        ↓
+Pull latest YAML
+        ↓
+Deploy automatically
+________________________________________
+19. Push Project to GitHub
+Initialize git:
+git init
+Add files:
+git add .
+Commit:
+git commit -m "Initial commit"
+Add remote:
+git remote add origin https://github.com/YOUR-USERNAME/k8s-nginx-ha-argocd.git
+Push:
+git push -u origin main
+________________________________________
+VALIDATION
+Check GitHub repository.
+Expected:
+•	All YAML files visible 
+Validation Meaning:
+•	Git repository setup successful 
+________________________________________
+20. Deploy Argo CD Application
+Apply ONLY application.yaml manually one time.
+kubectl apply -f argocd/application.yaml
+IMPORTANT:
+After this step:
+User should NOT use kubectl apply for application changes.
+All future changes must go through Git push.
+________________________________________
+VALIDATION
+Check application:
+kubectl get applications -n argocd
+Expected:
+nginx-app
+Validation Meaning:
+•	Argo CD application registered 
+________________________________________
+21. Validate Argo CD Deployment
+Check namespace:
+kubectl get ns
+Expected:
+web-app
+________________________________________
+Check pods:
+kubectl get pods -n web-app
+Expected:
+2 Running nginx pods
+________________________________________
+Check services:
+kubectl get svc -n web-app
+Expected:
+nginx-service
+________________________________________
+Check ingress:
+kubectl get ingress -n web-app
+Expected:
+nginx-ingress
+Validation Meaning:
+•	Argo CD pulled Git repository 
+•	Argo CD deployed application successfully 
+________________________________________
+22. Access Application
+Run:
+minikube tunnel
+Get ingress:
+kubectl get ingress -n web-app
+Open browser.
+Expected page:
+ArgoCD Deployed App
+GitOps in action
+________________________________________
+VALIDATION
+Validation Meaning:
+•	End-to-end deployment successful 
+________________________________________
+23. IMPORTANT GITOPS TEST
+Now we will NOT use kubectl apply anymore.
+ONLY:
+Edit YAML
+   ↓
+Commit
+   ↓
+Push
+   ↓
+Argo CD Pulls
+   ↓
+Cluster Updates
+________________________________________
+24. Test Auto Sync
+Change:
+<h1>Updated via Git</h1>
+inside ConfigMap.
+________________________________________
+Push Changes
+git add .
+git commit -m "Updated homepage"
+git push
+________________________________________
+VALIDATION
+Watch pods:
+kubectl get pods -n web-app -w
+Open application again.
+Expected:
+Updated via Git
+Validation Meaning:
+•	Argo CD detected Git change 
+•	Argo CD pulled latest YAML 
+•	Cluster updated automatically 
+________________________________________
+25. Validate Replica Scaling Through Git
+Modify deployment.yaml:
+replicas: 4
+Push:
+git add .
+git commit -m "Scaled replicas to 4"
+git push
+________________________________________
+VALIDATION
+kubectl get pods -n web-app
+Expected:
+4 Running pods
+Validation Meaning:
+•	Scaling controlled through GitOps 
+________________________________________
+26. Validate Self-Healing
+Manually break cluster:
+kubectl scale deployment nginx --replicas=1 -n web-app
+Git still says:
+replicas: 4
+________________________________________
+VALIDATION
+Wait 1 minute.
+Run:
+kubectl get pods -n web-app
+Expected:
+4 pods running again
+Validation Meaning:
+•	Argo CD corrected manual drift 
+•	Git remains source of truth 
